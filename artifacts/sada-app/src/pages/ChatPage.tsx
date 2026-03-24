@@ -1,0 +1,332 @@
+import { useState, useRef, useEffect } from 'react';
+import { useAppStore } from '@/store/useAppStore';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/integrations/supabase/client';
+import { Send, Image, FileText, Bot, User, Trash2, PlusCircle, Menu, ChevronDown, X, Loader2, Mic, MicOff, StopCircle } from 'lucide-react';
+import BottomNav from '@/components/BottomNav';
+import { toast } from 'sonner';
+
+const AI_LIMITS = { fast: 100, thinker: 70, pro: 50 };
+const AI_LABELS = { fast: 'سريع', thinker: 'مفكر', pro: 'Pro' };
+
+const ChatPage = () => {
+  const {
+    chatRooms, activeChatId, createChat, deleteChat, addMessage, setActiveChat,
+    aiMode, setAiMode, messageCount, incrementMessageCount, isPaid,
+    profile, chatCategory, setChatCategory, t
+  } = useAppStore();
+  const { user } = useAuth();
+  const [input, setInput] = useState('');
+  const [showModeSelector, setShowModeSelector] = useState(false);
+  const [showRoomsList, setShowRoomsList] = useState(false);
+  const [showCategoryMenu, setShowCategoryMenu] = useState(false);
+  const [showMediaMenu, setShowMediaMenu] = useState(false);
+  const [isTyping, setIsTyping] = useState(false);
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const [pendingFile, setPendingFile] = useState<{ name: string; url: string } | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  const CATEGORY_LABELS: Record<string, string> = {
+    beginner: t.beginner,
+    intermediate: t.intermediate,
+    pro: t.pro,
+  };
+
+  const activeChat = chatRooms.find((c) => c.id === activeChatId);
+
+  useEffect(() => {
+    if (!activeChatId && chatRooms.length === 0) createChat();
+    else if (!activeChatId && chatRooms.length > 0) setActiveChat(chatRooms[0].id);
+  }, [activeChatId, chatRooms.length]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeChat?.messages.length]);
+
+  const isLimitReached = !isPaid && messageCount[aiMode] >= AI_LIMITS[aiMode];
+
+  const callAI = async (userMsg: string) => {
+    setIsAiLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('chat-ai', {
+        body: { message: userMsg },
+      });
+      if (error) throw error;
+      return data?.response || 'لم أتمكن من الحصول على رد.';
+    } catch (err: any) {
+      return 'حدث خطأ في الاتصال بالذكاء الاصطناعي. تأكد من ربط مفتاح API من غرفة المدير.';
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const handleSend = async () => {
+    if ((!input.trim() && !pendingImage && !pendingFile && !audioUrl) || !activeChatId || isLimitReached) return;
+
+    let content = input.trim();
+    if (pendingFile) content = (content ? content + '\n' : '') + `📎 ${pendingFile.name}`;
+    if (audioUrl) content = (content ? content + '\n' : '') + '🎤 رسالة صوتية';
+
+    addMessage(activeChatId, {
+      role: 'user',
+      content: content || '📷 صورة',
+      image: pendingImage || undefined,
+      audioUrl: audioUrl || undefined,
+    });
+    incrementMessageCount();
+
+    const userMsg = input;
+    setInput('');
+    setIsTyping(false);
+    setPendingImage(null);
+    setPendingFile(null);
+    setAudioBlob(null);
+    setAudioUrl(null);
+
+    if (userMsg.trim()) {
+      const aiResponse = await callAI(userMsg);
+      addMessage(activeChatId, { role: 'assistant', content: aiResponse });
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => setPendingImage(reader.result as string);
+      reader.readAsDataURL(file);
+    }
+    setShowMediaMenu(false);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setPendingFile({ name: file.name, url: URL.createObjectURL(file) });
+    }
+    setShowMediaMenu(false);
+  };
+
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => chunksRef.current.push(e.data);
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        const url = URL.createObjectURL(blob);
+        setAudioBlob(blob);
+        setAudioUrl(url);
+        stream.getTracks().forEach(t => t.stop());
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      setShowMediaMenu(false);
+    } catch {
+      toast.error('تعذر الوصول إلى الميكروفون');
+    }
+  };
+
+  const stopRecording = () => {
+    mediaRecorderRef.current?.stop();
+    setIsRecording(false);
+  };
+
+  return (
+    <div className="flex flex-col h-[100dvh] gradient-bg">
+      {/* Header */}
+      <div className="flex-shrink-0 flex items-center justify-between px-3 py-2.5 border-b border-border/30">
+        {/* Category dropdown */}
+        <div className="relative flex-shrink-0">
+          <button
+            onClick={() => setShowCategoryMenu(!showCategoryMenu)}
+            className="flex items-center gap-1 text-[10px] px-2 py-1.5 glass-card text-primary active:scale-95 transition-transform max-w-[80px]"
+          >
+            <ChevronDown className="w-3 h-3 flex-shrink-0" />
+            <span className="truncate">{CATEGORY_LABELS[chatCategory]}</span>
+          </button>
+          {showCategoryMenu && (
+            <div className="absolute left-0 top-10 glass-card p-1 z-20 w-[110px] animate-fade-in shadow-lg">
+              {(['beginner', 'intermediate', 'pro'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => { setChatCategory(cat); setShowCategoryMenu(false); }}
+                  className={`w-full text-right px-3 py-2 text-[11px] rounded-lg transition-colors break-words ${chatCategory === cat ? 'bg-primary/20 text-primary font-bold' : 'hover:bg-secondary/50'}`}
+                >
+                  {CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <button onClick={() => setShowModeSelector(!showModeSelector)} className="text-[9px] px-1.5 py-0.5 glass-card text-muted-foreground">
+            {AI_LABELS[aiMode]}
+          </button>
+          <h1 className="text-base font-bold">{t.appName}</h1>
+        </div>
+
+        <button onClick={() => setShowRoomsList(!showRoomsList)} className="p-1.5 active:scale-95 transition-transform flex-shrink-0">
+          {showRoomsList ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </div>
+
+      {/* Rooms sidebar */}
+      {showRoomsList && (
+        <div className="flex-shrink-0 px-3 py-2 border-b border-border/20 space-y-1 max-h-40 overflow-y-auto animate-fade-in">
+          <button onClick={() => { createChat(); setShowRoomsList(false); }} className="w-full flex items-center justify-center gap-1 py-1.5 text-primary text-xs">
+            <PlusCircle className="w-4 h-4" /> {t.newChat}
+          </button>
+          {chatRooms.map((room) => (
+            <div key={room.id} className="flex items-center justify-between">
+              <button onClick={() => deleteChat(room.id)} className="p-1"><Trash2 className="w-3 h-3 text-destructive" /></button>
+              <button onClick={() => { setActiveChat(room.id); setShowRoomsList(false); }}
+                className={`flex-1 text-right text-xs py-1 px-2 rounded-lg truncate ${room.id === activeChatId ? 'text-primary bg-primary/10' : 'text-muted-foreground'}`}>
+                {room.title} ({room.messages.length})
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Mode selector */}
+      {showModeSelector && (
+        <div className="flex-shrink-0 flex gap-1.5 px-3 py-2 justify-center animate-fade-in flex-wrap">
+          {(['fast', 'thinker', 'pro'] as const).map((mode) => (
+            <button key={mode} onClick={() => { setAiMode(mode); setShowModeSelector(false); }}
+              className={`px-3 py-1.5 rounded-xl text-[10px] font-bold transition-all active:scale-95 ${aiMode === mode ? 'glow-btn' : 'glass-card text-foreground'}`}>
+              {AI_LABELS[mode]} ({messageCount[mode]}/{AI_LIMITS[mode]})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
+        {activeChat?.messages.map((msg) => (
+          <div key={msg.id} className={`flex gap-2 animate-fade-in ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
+            <div className="w-7 h-7 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
+              {msg.role === 'user' ? <User className="w-3.5 h-3.5 text-muted-foreground" /> : <Bot className="w-3.5 h-3.5 text-primary" />}
+            </div>
+            <div className="flex flex-col gap-0.5 max-w-[80%] min-w-0">
+              <span className="text-[9px] text-muted-foreground">{msg.role === 'user' ? (profile.name || 'أنت') : t.appName}</span>
+              {msg.image && <img src={msg.image} alt="مرفق" className="rounded-xl w-full max-h-48 object-cover mb-1" />}
+              {msg.audioUrl && (
+                <audio controls src={msg.audioUrl} className="max-w-full rounded-xl mb-1" style={{ height: 36 }} />
+              )}
+              <div className={`px-3 py-2 rounded-2xl text-sm leading-relaxed break-words whitespace-pre-wrap ${msg.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-md' : 'glass-card text-foreground rounded-tl-md'}`}>
+                {msg.content}
+              </div>
+            </div>
+          </div>
+        ))}
+        {isAiLoading && (
+          <div className="flex gap-2 animate-fade-in">
+            <div className="w-7 h-7 rounded-full bg-secondary flex items-center justify-center flex-shrink-0">
+              <Bot className="w-3.5 h-3.5 text-primary" />
+            </div>
+            <div className="glass-card px-4 py-3 rounded-2xl rounded-tl-md">
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            </div>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Limit reached */}
+      {isLimitReached && (
+        <div className="flex-shrink-0 mx-3 mb-2 p-2.5 glass-card text-center animate-fade-in">
+          <p className="text-[11px] text-destructive font-bold">{t.freeMessagesEnded} {AI_LABELS[aiMode]}</p>
+          <a href="/payment" className="inline-block mt-1.5 glow-btn px-4 py-1.5 text-[11px] active:scale-95 transition-transform">{t.subscribeNow}</a>
+        </div>
+      )}
+
+      {/* Pending attachment preview */}
+      {(pendingImage || pendingFile || audioUrl) && (
+        <div className="flex-shrink-0 mx-3 mb-1 glass-card p-2 flex items-center gap-2 animate-fade-in flex-wrap">
+          {pendingImage && <img src={pendingImage} alt="preview" className="w-16 h-16 rounded-lg object-cover flex-shrink-0" />}
+          {pendingFile && <div className="flex items-center gap-2 min-w-0"><FileText className="w-5 h-5 text-primary flex-shrink-0" /><span className="text-xs truncate max-w-[150px]">{pendingFile.name}</span></div>}
+          {audioUrl && (
+            <div className="flex items-center gap-2">
+              <Mic className="w-5 h-5 text-primary flex-shrink-0" />
+              <audio controls src={audioUrl} style={{ height: 30 }} className="max-w-[150px]" />
+            </div>
+          )}
+          <button onClick={() => { setPendingImage(null); setPendingFile(null); setAudioBlob(null); setAudioUrl(null); }} className="p-1 ml-auto flex-shrink-0">
+            <X className="w-4 h-4 text-destructive" />
+          </button>
+        </div>
+      )}
+
+      {/* Recording indicator */}
+      {isRecording && (
+        <div className="flex-shrink-0 mx-3 mb-1 glass-card p-2 flex items-center justify-between animate-fade-in">
+          <button onClick={stopRecording} className="glow-btn px-3 py-1.5 text-xs flex items-center gap-1.5 active:scale-95">
+            <StopCircle className="w-4 h-4" /> إيقاف
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-destructive font-bold animate-pulse">● جارٍ التسجيل</span>
+            <MicOff className="w-4 h-4 text-destructive" />
+          </div>
+        </div>
+      )}
+
+      {/* Media menu */}
+      {showMediaMenu && (
+        <div className="flex-shrink-0 mx-3 mb-1 glass-card p-2 flex flex-col gap-1 animate-fade-in">
+          <button onClick={() => imageInputRef.current?.click()} className="flex items-center gap-3 px-3 py-2 hover:bg-secondary/50 rounded-lg justify-end active:scale-95">
+            <span className="text-sm">{t.uploadImage}</span><Image className="w-5 h-5 text-primary" />
+          </button>
+          <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-3 px-3 py-2 hover:bg-secondary/50 rounded-lg justify-end active:scale-95">
+            <span className="text-sm">{t.uploadFile}</span><FileText className="w-5 h-5 text-primary" />
+          </button>
+          <button onClick={startRecording} className="flex items-center gap-3 px-3 py-2 hover:bg-secondary/50 rounded-lg justify-end active:scale-95">
+            <span className="text-sm">{t.voiceNote}</span><Mic className="w-5 h-5 text-primary" />
+          </button>
+        </div>
+      )}
+
+      <input ref={imageInputRef} type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+      <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+
+      {/* Input */}
+      <div className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2.5 border-t border-border/30">
+        <div className={`flex-1 flex items-center px-3 py-2 rounded-xl border-2 transition-all duration-500 min-w-0 ${!isTyping && !input ? 'rainbow-border' : 'border-border/40 bg-secondary/50 backdrop-blur-sm'}`}>
+          <input
+            value={input}
+            onChange={(e) => { setInput(e.target.value); setIsTyping(e.target.value.length > 0); }}
+            onFocus={() => setIsTyping(true)}
+            onBlur={() => { if (!input) setIsTyping(false); }}
+            onKeyDown={(e) => e.key === 'Enter' && !isAiLoading && handleSend()}
+            className="flex-1 bg-transparent text-foreground outline-none text-right text-sm min-w-0"
+            placeholder={t.typeMessage}
+            disabled={isLimitReached || isAiLoading}
+          />
+        </div>
+        <button onClick={() => setShowMediaMenu(!showMediaMenu)} className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center active:scale-90 transition-transform flex-shrink-0">
+          <span className="text-primary-foreground text-base font-bold">+</span>
+        </button>
+        {(input.trim() || pendingImage || pendingFile || audioUrl) && (
+          <button onClick={handleSend} disabled={isAiLoading} className="w-8 h-8 rounded-xl glow-btn flex items-center justify-center active:scale-90 transition-transform flex-shrink-0">
+            {isAiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          </button>
+        )}
+      </div>
+
+      <BottomNav />
+    </div>
+  );
+};
+
+export default ChatPage;
