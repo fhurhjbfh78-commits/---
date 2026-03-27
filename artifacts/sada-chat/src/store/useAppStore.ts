@@ -292,7 +292,30 @@ const generateUniqueUserId = (): string => {
   return `${timestamp}-${random}`;
 };
 
+const hashPassword = (email: string, password: string): string => {
+  const str = email.toLowerCase().trim() + ':' + password + ':sada-secure-2024';
+  let hash = 5381;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) + hash) + str.charCodeAt(i);
+    hash = hash & hash;
+  }
+  return Math.abs(hash).toString(36) + '_' + btoa(str.slice(0, 8)).replace(/=/g, '');
+};
+
+export interface LocalAccount {
+  id: string;
+  email: string;
+  passwordHash: string;
+  createdAt: number;
+}
+
 export interface AppState {
+  localAccounts: LocalAccount[];
+  currentUserId: string | null;
+  localSignIn: (email: string, password: string) => { error: string | null };
+  localSignUp: (email: string, password: string) => { error: string | null };
+  localSignOut: () => void;
+
   isLoggedIn: boolean;
   email: string;
   password: string;
@@ -370,6 +393,44 @@ const createEmptyGrid = (size: number): GridCell[][] =>
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
+      localAccounts: [],
+      currentUserId: null,
+      localSignIn: (email, password) => {
+        const accounts = get().localAccounts;
+        const hash = hashPassword(email, password);
+        const account = accounts.find(
+          (a) => a.email.toLowerCase() === email.toLowerCase().trim() && a.passwordHash === hash
+        );
+        if (!account) {
+          return { error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة' };
+        }
+        set({ currentUserId: account.id, isLoggedIn: true, email: account.email });
+        return { error: null };
+      },
+      localSignUp: (email, password) => {
+        const accounts = get().localAccounts;
+        const exists = accounts.find((a) => a.email.toLowerCase() === email.toLowerCase().trim());
+        if (exists) {
+          return { error: 'هذا البريد الإلكتروني مسجل بالفعل' };
+        }
+        const id = generateUniqueUserId();
+        const newAccount: LocalAccount = {
+          id,
+          email: email.toLowerCase().trim(),
+          passwordHash: hashPassword(email, password),
+          createdAt: Date.now(),
+        };
+        set((s) => ({
+          localAccounts: [...s.localAccounts, newAccount],
+          currentUserId: id,
+          isLoggedIn: true,
+          email: newAccount.email,
+          profile: { ...s.profile, userId: id },
+        }));
+        return { error: null };
+      },
+      localSignOut: () => set({ currentUserId: null, isLoggedIn: false, email: '' }),
+
       isLoggedIn: false,
       email: '',
       password: '',

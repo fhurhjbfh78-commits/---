@@ -1,51 +1,36 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAppStore } from '@/store/useAppStore';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/integrations/supabase/client';
-import { Pencil, Settings, Shield, Camera, Image, Copy } from 'lucide-react';
+import { Pencil, Settings, Shield, Camera, Image, Copy, LogOut } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
 import BottomNav from '@/components/BottomNav';
 import { toast } from 'sonner';
 
 const ProfilePage = () => {
-  const { user } = useAuth();
-  const [profile, setProfile] = useState({ name: '', bio: '', avatar_url: '', user_id_short: '' });
+  const { signOut } = useAuth();
+  const { profile, updateProfile, email } = useAppStore();
+  const navigate = useNavigate();
+
   const [isEditing, setIsEditing] = useState(false);
-  const [bio, setBio] = useState('');
+  const [bio, setBio] = useState(profile.bio || '');
   const [editName, setEditName] = useState(false);
-  const [nameInput, setNameInput] = useState('');
+  const [nameInput, setNameInput] = useState(profile.name || '');
   const [showAdmin, setShowAdmin] = useState(false);
   const [adminCode, setAdminCode] = useState('');
-  const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!user) return;
-    const fetchProfile = async () => {
-      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
-      if (data) {
-        setProfile(data as any);
-        setBio((data as any).bio || '');
-        setNameInput((data as any).name || '');
-      }
-    };
-    fetchProfile();
-  }, [user]);
-
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
-    const ext = file.name.split('.').pop();
-    const filePath = `${user.id}/avatar.${ext}`;
-
-    const { error: uploadError } = await supabase.storage.from('avatars').upload(filePath, file, { upsert: true });
-    if (uploadError) { toast.error('فشل رفع الصورة'); return; }
-
-    const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filePath);
-    await supabase.from('profiles').update({ avatar_url: publicUrl }).eq('id', user.id);
-    setProfile(p => ({ ...p, avatar_url: publicUrl }));
-    toast.success('تم تحديث الصورة بنجاح');
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      updateProfile({ avatar: dataUrl });
+      toast.success('تم تحديث الصورة بنجاح');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAdminAccess = () => {
@@ -53,28 +38,31 @@ const ProfilePage = () => {
       navigate('/admin');
       setShowAdmin(false);
       setAdminCode('');
+    } else {
+      toast.error('رمز المدير غير صحيح');
     }
   };
 
-  const saveName = async () => {
-    if (!user) return;
-    await supabase.from('profiles').update({ name: nameInput }).eq('id', user.id);
-    setProfile(p => ({ ...p, name: nameInput }));
+  const saveName = () => {
+    updateProfile({ name: nameInput });
     setEditName(false);
     toast.success('تم تحديث الاسم');
   };
 
-  const saveBio = async () => {
-    if (!user) return;
-    await supabase.from('profiles').update({ bio }).eq('id', user.id);
-    setProfile(p => ({ ...p, bio }));
+  const saveBio = () => {
+    updateProfile({ bio });
     setIsEditing(false);
     toast.success('تم تحديث السيرة الذاتية');
   };
 
   const copyUserId = () => {
-    navigator.clipboard.writeText(profile.user_id_short);
+    navigator.clipboard.writeText(profile.userId);
     toast.success('تم نسخ المعرف');
+  };
+
+  const handleSignOut = () => {
+    signOut();
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -82,12 +70,11 @@ const ProfilePage = () => {
       <PageHeader title="الملف الشخصي" />
 
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-        {/* Avatar Card */}
         <div className="glass-card p-6 flex flex-col items-center">
           <label className="relative cursor-pointer">
             <div className="w-28 h-28 rounded-full border-4 border-primary/40 bg-secondary flex items-center justify-center overflow-hidden">
-              {profile.avatar_url ? (
-                <img src={profile.avatar_url} alt="avatar" className="w-full h-full object-cover" />
+              {profile.avatar ? (
+                <img src={profile.avatar} alt="avatar" className="w-full h-full object-cover" />
               ) : (
                 <span className="text-5xl">👤</span>
               )}
@@ -116,13 +103,14 @@ const ProfilePage = () => {
             </button>
           )}
 
-          <button onClick={copyUserId} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground mt-1">{email}</p>
+
+          <button onClick={copyUserId} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors">
             <Copy className="w-3 h-3" />
-            <span>ID: {profile.user_id_short}</span>
+            <span>ID: {profile.userId}</span>
           </button>
         </div>
 
-        {/* Upload buttons */}
         <button onClick={() => fileInputRef.current?.click()} className="w-full glass-card p-4 flex items-center justify-between active:scale-[0.98] transition-transform">
           <span className="text-xs text-primary">↑</span>
           <div className="flex items-center gap-3">
@@ -141,7 +129,6 @@ const ProfilePage = () => {
         </button>
         <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleAvatarChange} className="hidden" />
 
-        {/* Bio */}
         <div className="glass-card p-4">
           <div className="flex items-center justify-between mb-2">
             <button onClick={() => { if (isEditing) saveBio(); else setIsEditing(true); }}>
@@ -157,11 +144,15 @@ const ProfilePage = () => {
         </div>
 
         <button onClick={() => navigate('/settings')} className="w-full glow-btn py-3 text-sm flex items-center justify-center gap-2 active:scale-95 transition-transform">
-          <Settings className="w-5 h-5" /> الاعدادات
+          <Settings className="w-5 h-5" /> الإعدادات
         </button>
 
         <button onClick={() => setShowAdmin(true)} className="w-full glass-card py-3 text-sm text-muted-foreground flex items-center justify-center gap-2 active:scale-[0.98] transition-transform">
           <Shield className="w-4 h-4" /> غرفة المدير
+        </button>
+
+        <button onClick={handleSignOut} className="w-full glass-card py-3 text-sm text-destructive flex items-center justify-center gap-2 active:scale-[0.98] transition-transform">
+          <LogOut className="w-4 h-4" /> تسجيل الخروج
         </button>
       </div>
 
@@ -169,7 +160,15 @@ const ProfilePage = () => {
         <div className="fixed inset-0 bg-background/80 backdrop-blur-sm flex items-center justify-center z-50 px-6">
           <div className="glass-card p-6 w-full max-w-sm animate-fade-in">
             <h3 className="text-lg font-bold text-center mb-4">أدخل رمز المدير</h3>
-            <input type="password" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleAdminAccess()} className="w-full glass-input px-4 py-3 text-center mb-4 text-foreground" placeholder="الرمز السري" autoFocus />
+            <input
+              type="password"
+              value={adminCode}
+              onChange={(e) => setAdminCode(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAdminAccess()}
+              className="w-full glass-input px-4 py-3 text-center mb-4 text-foreground"
+              placeholder="الرمز السري"
+              autoFocus
+            />
             <div className="flex gap-2">
               <button onClick={() => { setShowAdmin(false); setAdminCode(''); }} className="flex-1 glass-card py-2.5 text-sm active:scale-95 transition-transform">إلغاء</button>
               <button onClick={handleAdminAccess} className="flex-1 glow-btn py-2.5 text-sm active:scale-95 transition-transform">دخول</button>
