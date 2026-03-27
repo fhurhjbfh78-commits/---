@@ -11,7 +11,7 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 - **Package manager**: pnpm
 - **TypeScript version**: 5.9
 - **API framework**: Express 5
-- **Database**: PostgreSQL + Drizzle ORM
+- **Database**: PostgreSQL + Drizzle ORM + Supabase
 - **Validation**: Zod (`zod/v4`), `drizzle-zod`
 - **API codegen**: Orval (from OpenAPI spec)
 - **Build**: esbuild (CJS bundle)
@@ -20,77 +20,80 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 
 ```text
 artifacts-monorepo/
-├── artifacts/              # Deployable applications
-│   └── api-server/         # Express API server
+├── artifacts/
+│   ├── api-server/         # Express API server
+│   ├── mockup-sandbox/     # Component preview server
+│   └── sada-chat/          # صدى (Sada) Arabic Chat App - main product
 ├── lib/                    # Shared libraries
 │   ├── api-spec/           # OpenAPI spec + Orval codegen config
 │   ├── api-client-react/   # Generated React Query hooks
 │   ├── api-zod/            # Generated Zod schemas from OpenAPI
 │   └── db/                 # Drizzle ORM schema + DB connection
-├── scripts/                # Utility scripts (single workspace package)
-│   └── src/                # Individual .ts scripts, run via `pnpm --filter @workspace/scripts run <script>`
-├── pnpm-workspace.yaml     # pnpm workspace (artifacts/*, lib/*, lib/integrations/*, scripts)
-├── tsconfig.base.json      # Shared TS options (composite, bundler resolution, es2022)
-├── tsconfig.json           # Root TS project references
-└── package.json            # Root package with hoisted devDeps
+├── scripts/                # Utility scripts
+├── pnpm-workspace.yaml     # pnpm workspace config
+├── tsconfig.base.json      # Shared TS options
+└── tsconfig.json           # Root TS project references
 ```
+
+## Sada Chat App (`artifacts/sada-chat`)
+
+### Description
+Arabic social chat app with AI assistant, direct messaging, feed, drawing, and games.
+
+### Tech Stack
+- React 18 + Vite 7 + TypeScript
+- Tailwind CSS v4 via `@tailwindcss/vite`
+- Supabase (auth, database, storage, realtime)
+- Zustand (state management with localStorage persistence)
+- React Router v6
+- Tajawal font (Arabic-optimized)
+
+### Key Features Implemented
+1. **Google Account Isolation** - Each Google account is a completely separate user in Supabase; RLS policies ensure data isolation
+2. **Chat Category UI Fix** - Text overflow fixed with `max-w-[80px]`, `truncate`, `flex-shrink-0` on category buttons
+3. **Unique Persistent User IDs** - Generated as `TIMESTAMP36-RANDOM6` on first login; stored in `profiles.user_id_short` in Supabase; visible and copyable in ProfilePage
+4. **Full Media Support** - Images, files, voice notes (MediaRecorder API) in ChatPage and DirectChatPage; files uploaded to Supabase `chat-files` storage bucket
+5. **Arabic Privacy Policy** - Full verbatim text displayed in modal on SettingsPage under "الخصوصية والأمان"
+6. **Notifications Filter** - Only `payment` and `settings` icon notifications shown; all other types filtered out
+7. **32-Language i18n** - Complete translations in Zustand store; instant switching with RTL/LTR document direction update; saved to localStorage via Zustand persist
+
+### Authentication Flow
+- Email/password: Direct login via Supabase Auth (no verification code required)
+- Google OAuth: Via `supabase.auth.signInWithOAuth` (requires Google provider configured in Supabase dashboard)
+- On first login: profile auto-created with unique `user_id_short`
+
+### Supported Languages (32)
+Arabic (default), English, Persian, Turkish, Kurdish, French, German, Spanish, Italian, Russian, Chinese, Japanese, Korean, Hindi, Urdu, Bengali, Malay, Indonesian, Thai, Vietnamese, Greek, Dutch, Swedish, Danish, Norwegian, Finnish, Polish, Czech, Hungarian, Romanian, Hebrew, Swahili
+
+### RTL Languages
+Arabic, Persian, Kurdish, Hebrew, Urdu
+
+### Environment Variables
+- `VITE_SUPABASE_URL` - Supabase project URL
+- `VITE_SUPABASE_PUBLISHABLE_KEY` - Supabase anon key
+- `VITE_SUPABASE_PROJECT_ID` - Supabase project ID
+
+### Supabase Tables
+- `profiles` - user profiles with `user_id_short` (unique user ID), `name`, `bio`, `avatar_url`
+- `direct_chats` - direct message conversations
+- `direct_messages` - messages in direct chats (supports text, image_url, file_url, file_name)
+- `posts` - social feed posts
+- `post_comments` - comments on posts
+
+### Supabase Storage Buckets
+- `avatars` - user avatar images
+- `chat-files` - files/images/audio in direct messages
+- `posts` - images attached to feed posts
 
 ## TypeScript & Composite Projects
 
-Every package extends `tsconfig.base.json` which sets `composite: true`. The root `tsconfig.json` lists all packages as project references. This means:
+Every package extends `tsconfig.base.json` which sets `composite: true`. The root `tsconfig.json` lists all packages as project references.
 
-- **Always typecheck from the root** — run `pnpm run typecheck` (which runs `tsc --build --emitDeclarationOnly`). This builds the full dependency graph so that cross-package imports resolve correctly. Running `tsc` inside a single package will fail if its dependencies haven't been built yet.
-- **`emitDeclarationOnly`** — we only emit `.d.ts` files during typecheck; actual JS bundling is handled by esbuild/tsx/vite...etc, not `tsc`.
-- **Project references** — when package A depends on package B, A's `tsconfig.json` must list B in its `references` array. `tsc --build` uses this to determine build order and skip up-to-date packages.
+- **Always typecheck from the root** — run `pnpm run typecheck`
+- **`emitDeclarationOnly`** — only emit `.d.ts` files during typecheck
+- **Project references** — when package A depends on package B, A's `tsconfig.json` must list B in its `references` array
 
 ## Root Scripts
 
-- `pnpm run build` — runs `typecheck` first, then recursively runs `build` in all packages that define it
+- `pnpm run build` — runs `typecheck` first, then recursively runs `build` in all packages
 - `pnpm run typecheck` — runs `tsc --build --emitDeclarationOnly` using project references
-
-## Packages
-
-### `artifacts/api-server` (`@workspace/api-server`)
-
-Express 5 API server. Routes live in `src/routes/` and use `@workspace/api-zod` for request and response validation and `@workspace/db` for persistence.
-
-- Entry: `src/index.ts` — reads `PORT`, starts Express
-- App setup: `src/app.ts` — mounts CORS, JSON/urlencoded parsing, routes at `/api`
-- Routes: `src/routes/index.ts` mounts sub-routers; `src/routes/health.ts` exposes `GET /health` (full path: `/api/health`)
-- Depends on: `@workspace/db`, `@workspace/api-zod`
-- `pnpm --filter @workspace/api-server run dev` — run the dev server
-- `pnpm --filter @workspace/api-server run build` — production esbuild bundle (`dist/index.cjs`)
-- Build bundles an allowlist of deps (express, cors, pg, drizzle-orm, zod, etc.) and externalizes the rest
-
-### `lib/db` (`@workspace/db`)
-
-Database layer using Drizzle ORM with PostgreSQL. Exports a Drizzle client instance and schema models.
-
-- `src/index.ts` — creates a `Pool` + Drizzle instance, exports schema
-- `src/schema/index.ts` — barrel re-export of all models
-- `src/schema/<modelname>.ts` — table definitions with `drizzle-zod` insert schemas (no models definitions exist right now)
-- `drizzle.config.ts` — Drizzle Kit config (requires `DATABASE_URL`, automatically provided by Replit)
-- Exports: `.` (pool, db, schema), `./schema` (schema only)
-
-Production migrations are handled by Replit when publishing. In development, we just use `pnpm --filter @workspace/db run push`, and we fallback to `pnpm --filter @workspace/db run push-force`.
-
-### `lib/api-spec` (`@workspace/api-spec`)
-
-Owns the OpenAPI 3.1 spec (`openapi.yaml`) and the Orval config (`orval.config.ts`). Running codegen produces output into two sibling packages:
-
-1. `lib/api-client-react/src/generated/` — React Query hooks + fetch client
-2. `lib/api-zod/src/generated/` — Zod schemas
-
-Run codegen: `pnpm --filter @workspace/api-spec run codegen`
-
-### `lib/api-zod` (`@workspace/api-zod`)
-
-Generated Zod schemas from the OpenAPI spec (e.g. `HealthCheckResponse`). Used by `api-server` for response validation.
-
-### `lib/api-client-react` (`@workspace/api-client-react`)
-
-Generated React Query hooks and fetch client from the OpenAPI spec (e.g. `useHealthCheck`, `healthCheck`).
-
-### `scripts` (`@workspace/scripts`)
-
-Utility scripts package. Each script is a `.ts` file in `src/` with a corresponding npm script in `package.json`. Run scripts via `pnpm --filter @workspace/scripts run <script>`. Scripts can import any workspace package (e.g., `@workspace/db`) by adding it as a dependency in `scripts/package.json`.

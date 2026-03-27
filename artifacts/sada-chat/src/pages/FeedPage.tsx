@@ -58,7 +58,7 @@ const FeedPage = () => {
     const postsWithComments: Post[] = [];
     for (const post of postsData) {
       const { data: comments } = await supabase.from('post_comments').select('*').eq('post_id', post.id).order('created_at', { ascending: true });
-      postsWithComments.push({ ...post, content: post.content || '', comments: (comments || []) as Comment[] });
+      postsWithComments.push({ ...post, content: post.content || '', created_at: post.created_at || '', comments: (comments || []) as Comment[] });
     }
     setPosts(postsWithComments);
     setLoading(false);
